@@ -268,10 +268,10 @@ export function assignedWorkSweep(db: Db, deps: AssignedWorkDeps) {
         isNull(nativeRunFinalizations.resultId),
         // Same native paths as the stranded sweep's active-path check: a
         // restart recovery the coordinator owns, or a retryable failure it
-        // will finalize — unless a person's Retry already replaced the run.
+        // will finalize — unless a continuation already replaced the run.
         or(inArray(nativeRunFinalizations.recoveryState, NATIVE_PENDING_RECOVERY_STATES),
           eq(nativeRunFinalizations.phase, "retryable_failure")),
-        sql`coalesce(${nativeRunFinalizations.failureDetail}->>'replacementDenied', '') <> 'explicit_user_continuation'`)),
+        sql`coalesce(${nativeRunFinalizations.failureDetail}->>'replacementDenied', '') = ''`)),
       database.selectDistinct({ issueId: caseHandoffs.issueId }).from(caseHandoffs).where(and(eq(caseHandoffs.companyId, companyId),
         inArray(caseHandoffs.issueId, ids), eq(caseHandoffs.destinationKind, "agent"),
         inArray(caseHandoffs.state, ["awaiting_release", "pending_dispatch"]))),

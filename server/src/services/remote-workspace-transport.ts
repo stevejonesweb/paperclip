@@ -215,6 +215,12 @@ export function findRemoteWorkspaceRestoreError(error: unknown): RemoteWorkspace
 }
 
 const TRANSPORT_FAILURE_LABELS: Array<[RegExp, string]> = [
+  // Keep authorization failures actionable without copying provider text.
+  [/grant (?:was )?revoked|authorization (?:was )?revoked|capability revoked/i, "authorization_revoked"],
+  [/grant (?:has )?expired|authorization (?:has )?expired|capability expired|token expired/i, "authorization_expired"],
+  [/identity mismatch|wrong (?:github )?user|account mismatch/i, "authorization_identity_mismatch"],
+  [/unsupported (?:github )?transport|transport .* unsupported|unsupported authentication transport/i, "authorization_transport_unsupported"],
+  [/credential broker|authorization broker|broker (?:unavailable|refused|timed out)|failed to reach .*broker/i, "authorization_broker_unavailable"],
   [/daytona_sandbox_not_found/i, "daytona_sandbox_not_found"],
   [/sandbox lease \S+ is no longer active/i, "sandbox_lease_inactive"],
   // The provider was still stopping, archiving, or starting the sandbox.

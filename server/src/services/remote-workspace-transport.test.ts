@@ -20,6 +20,7 @@ import {
   REMOTE_WORKSPACE_SANDBOX_DISK_FULL,
   removeRemoteRecoveryAttachment,
   restoreRemoteWorkspaceDirectory,
+  sandboxProviderFailureLabel,
   type RemoteWorkspaceTarget,
 } from "./remote-workspace-transport.js";
 import { classifyNativeWorkspaceFailure } from "./native-runtime/native-workspace-failure.js";
@@ -48,6 +49,16 @@ describe("remote workspace transport safety with real sandbox commands", () => {
     await fs.mkdir(workspace);
   });
   afterEach(async () => { await fs.rm(scratch, { recursive: true, force: true }); });
+
+  it.each([
+    ["managed grant was revoked", "authorization_revoked"],
+    ["runtime capability expired", "authorization_expired"],
+    ["GitHub identity mismatch for the bound account", "authorization_identity_mismatch"],
+    ["unsupported authentication transport", "authorization_transport_unsupported"],
+    ["credential broker unavailable", "authorization_broker_unavailable"],
+  ] as const)("classifies actionable authorization diagnostics: %s", (message, label) => {
+    expect(sandboxProviderFailureLabel(new Error(message))).toMatchObject({ label, code: null, status: null });
+  });
 
   it.each(["missing", "present", "foreign", "proof_symlink", "proof_hardlink", "directory_symlink"])(
     "checks existing recovery attachment provenance without changing files: %s", async state => {

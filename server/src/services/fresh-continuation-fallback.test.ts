@@ -1851,4 +1851,43 @@ suite("fresh-continuation fallback", () => {
     });
     expect(Buffer.byteLength(JSON.stringify(compacted.recoveryOutcomes), "utf8")).toBeLessThanOrEqual(32 * 1024);
   }, 60_000);
+  it("reconciles a resultless non-terminal native predecessor before fresh continuation admits its successor", async () => {
+    const now = new Date();
+    const f = await unfinishedRun({ runtime: "native", errorCode: "adapter_failed" });
+    const expiredLeaseAt = new Date(now.getTime() - 25 * 60_000);
+    const finishedAt = new Date(now.getTime() - 30 * 60_000);
+    await db.update(heartbeatRuns).set({
+      nativePhase: "observed",
+      finishedAt,
+      executionControlDeadlineAt: expiredLeaseAt,
+    }).where(eq(heartbeatRuns.id, f.runId));
+    await db.update(nativeRunFinalizations).set({
+      phase: "observed",
+      recoveryState: "resuming_session",
+      leaseOwner: "default:resume:stale",
+      leaseExpiresAt: expiredLeaseAt,
+      controlDeadlineAt: expiredLeaseAt,
+      failureCode: null,
+      failureDetail: null,
+      updatedAt: expiredLeaseAt,
+    }).where(eq(nativeRunFinalizations.runId, f.runId));
+
+    const result = await ensureFreshContinuation(db, { companyId, runId: f.runId, trigger: "held_recovery", now });
+    expect(result).toMatchObject({ kind: "continued" });
+
+    const [coordinator] = await db.select().from(nativeRunFinalizations).where(eq(nativeRunFinalizations.runId, f.runId));
+    expect(coordinator).toMatchObject({
+      phase: "terminal_failure",
+      recoveryState: "blocked",
+      leaseOwner: null,
+      leaseExpiresAt: null,
+      nextAttemptAt: null,
+      controlDeadlineAt: null,
+      failureCode: "adapter_failed",
+      failureDetail: expect.objectContaining({ replacementDenied: "fresh_continuation" }),
+    });
+
+    const [run] = await db.select().from(heartbeatRuns).where(eq(heartbeatRuns.id, f.runId));
+    expect(run).toMatchObject({ nativePhase: "terminal_failure", executionControlDeadlineAt: null });
+  }, 60_000);
 });

@@ -384,14 +384,23 @@ export async function prepareIsolatedCodexHome(input: {
   sourceCodexHome?: string | null;
   apiKey?: string | null;
 }): Promise<void> {
-  await materializeNativeRuntimeSkills(
-    input.context,
-    join(input.codexHome, "skills"),
-  );
-
-  const providerConfig = await managedCodexProviderConfig(input.sourceCodexHome);
-  await writeIsolatedCodexConfig(input, providerConfig);
-  await writeIsolatedCodexAuth(input, providerConfig);
+  const skillsHome = join(input.codexHome, "skills");
+  let materialized = false;
+  try {
+    await materializeNativeRuntimeSkills(input.context, skillsHome);
+    materialized = true;
+    const providerConfig = await managedCodexProviderConfig(input.sourceCodexHome);
+    await writeIsolatedCodexConfig(input, providerConfig);
+    await writeIsolatedCodexAuth(input, providerConfig);
+  } catch (error) {
+    // This call owns the fresh destination only after materialization publishes
+    // it. If a later pre-session step fails, release that attempt's sealed
+    // snapshot so a bounded startup retry can rematerialize it. A destination
+    // that was present before this call is rejected by materializeNativeRuntimeSkills
+    // and is never removed here.
+    if (materialized) await releaseMaterializedNativeRuntimeSkills(skillsHome).catch(() => undefined);
+    throw error;
+  }
 }
 
 async function writeIsolatedCodexConfig(input: CodexAuthInput, providerConfig: string): Promise<void> {

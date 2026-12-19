@@ -211,6 +211,41 @@ command = "untrusted-command"
       .toThrow();
   });
 
+  it("cleans the attempt-owned skills snapshot when Codex home preparation fails after materialization", async () => {
+    const root = await mkdtemp(join(tmpdir(), "paperclip-runtime-startup-retry-"));
+    roots.push(root);
+    const assigned = join(root, "assigned-source");
+    const instructions = join(root, "instructions-source");
+    const sourceHome = join(root, "source-home");
+    const codexHome = join(root, "codex-home");
+    await Promise.all([mkdir(assigned), mkdir(instructions), mkdir(sourceHome)]);
+    await writeFile(join(assigned, "SKILL.md"), "# Assigned\n");
+    await writeFile(join(instructions, "AGENTS.md"), "Instructions\n");
+    await writeFile(join(sourceHome, "config.toml"), `model_provider = "paperclip"
+[model_providers.paperclip]
+base_url = "https://paperclip.example"
+wire_api = "responses"
+requires_openai_auth = true
+`);
+
+    await expect(prepareIsolatedCodexHome({
+      context: context(assigned, instructions), codexHome, sourceCodexHome: sourceHome,
+    })).rejects.toThrow("Invalid managed Codex provider configuration");
+    await expect(stat(join(codexHome, "skills"))).rejects.toThrow();
+
+    await writeFile(join(sourceHome, "config.toml"), `model_provider = "paperclip"
+[model_providers.paperclip]
+base_url = "https://paperclip.example"
+wire_api = "responses"
+requires_openai_auth = false
+`);
+    await expect(prepareIsolatedCodexHome({
+      context: context(assigned, instructions), codexHome, sourceCodexHome: sourceHome,
+    })).resolves.toBeUndefined();
+    await expect(readFile(join(codexHome, "skills", "assigned", "SKILL.md"), "utf8"))
+      .resolves.toBe("# Assigned\n");
+  });
+
   it("rejects source symlinks without changing the current assignment", async () => {
     const root = await mkdtemp(join(tmpdir(), "paperclip-runtime-symlink-"));
     roots.push(root);

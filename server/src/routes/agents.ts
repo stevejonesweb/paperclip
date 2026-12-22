@@ -6156,12 +6156,13 @@ export function agentRoutes(
     if (agent.lifecycleState === "verifying") {
       res.json({ verificationId, status: agent.lifecycleError ? "failed" : operation.leaseOwner ? "running" : "queued",
         startedAt: operation.verificationStartedAt ?? null, completedAt: operation.verificationCompletedAt ?? null,
-        error: agent.lifecycleError, summary: operation.verificationSummary ?? null });
+        error: agent.lifecycleError, summary: operation.verificationSummary ?? null,
+        diagnostics: operation.verificationDiagnostics ?? null });
       return;
     }
     res.json({ verificationId, status: operation.verificationCancelled ? "cancelled" : "succeeded",
       startedAt: operation.verificationStartedAt ?? null, completedAt: operation.verificationCompletedAt ?? null,
-      error: null, summary: operation.verificationSummary ?? null });
+      error: null, summary: operation.verificationSummary ?? null, diagnostics: operation.verificationDiagnostics ?? null });
   });
 
   router.post("/agents/:id/lifecycle/verify/:verificationId/cancel", async (req, res) => {

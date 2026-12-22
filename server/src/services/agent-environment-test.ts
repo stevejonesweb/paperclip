@@ -14,6 +14,7 @@ import { forbidden, HttpError, unprocessable } from "../errors.js";
 import { isCloudManagedInstance } from "./cloud-instance.js";
 import { instanceSettingsService } from "./instance-settings.js";
 import { environmentService } from "./environments.js";
+import { secretService } from "./secrets.js";
 import { environmentRuntimeService } from "./environment-runtime.js";
 import { resolveEnvironmentExecutionTarget } from "./environment-execution-target.js";
 import { prepareManagedAiRuntime, assertManagedAiProjectAuth } from "./ai-connection-runtime.js";
@@ -522,10 +523,38 @@ export function agentEnvironmentTestService(db: Db, pluginWorkerManager?: Plugin
     environmentId: string,
     adapterType?: string,
   ): Promise<void> {
-    if (!await assertAdapterTestEnvironmentBinding(companyId, environmentId)) return;
+    const environment = await assertAdapterTestEnvironmentBinding(companyId, environmentId);
+    if (!environment) return;
     await assertEnvironmentSelectionForCompany(environmentsSvc, companyId, environmentId, {
       allowedDrivers: adapterType === "paperclip_runner" ? [...ADAPTER_TEST_ALLOWED_ENVIRONMENT_DRIVERS, "plugin"] : ADAPTER_TEST_ALLOWED_ENVIRONMENT_DRIVERS,
     });
+    // Instance environments may be selected by multiple companies, but their
+    // SSH private-key reference is resolved in the requesting company's scope.
+    // Validate that relation before launching a probe or lifecycle retry; never
+    // expose the foreign secret's identity or value in the error.
+    if (environment.driver === "ssh") {
+      const privateKeySecretRef = asRecord(environment.config?.privateKeySecretRef);
+      const secretId = typeof privateKeySecretRef?.secretId === "string" ? privateKeySecretRef.secretId : "";
+      if (secretId) {
+        try {
+          await secretService(db).resolveSecretVersionIdentity(companyId, secretId,
+            typeof privateKeySecretRef?.version === "number" || privateKeySecretRef?.version === "latest"
+              ? privateKeySecretRef.version : "latest",
+            { consumerType: "environment", consumerId: environmentId, actorType: "system",
+              actorId: "environment-compatibility-check", configPath: "privateKeySecretRef" });
+        } catch (error) {
+          // Tests and runtime module loaders may cross an Error class boundary;
+          // the stable machine code is the authority, not instanceof identity.
+          const details = error && typeof error === "object" ? (error as { details?: unknown }).details : undefined;
+          const code = details && typeof details === "object" ? (details as { code?: unknown }).code : undefined;
+          if (code === "secret_company_mismatch") {
+            throw unprocessable("The SSH key secret is not owned by this company. Create or select an SSH environment with a secret owned by the agent's company.",
+              { code: "environment_secret_company_mismatch" });
+          }
+          throw error;
+        }
+      }
+    }
   }
 
   // The company-binding half of the guard. A route that must resolve the

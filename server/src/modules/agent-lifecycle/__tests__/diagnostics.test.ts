@@ -111,6 +111,17 @@ describe("lifecycle failure diagnostics", () => {
     }
   });
 
+  it("pauses deterministic foreign-company SSH secret failures with actionable sanitized guidance", () => {
+    const error = Object.assign(new Error("The SSH key secret is not owned by this company."), { code: "environment_secret_company_mismatch" });
+    const context = { stage: "host" as const, phase: "verifying" as const };
+    expect(lifecycleVerificationNeedsRetry(context, error)).toBe(true);
+    const message = lifecycleFailureMessage(context, error);
+    expect(message).toContain("SSH key is not available to the agent's company");
+    expect(message).toContain("Automatic verification is paused");
+    expect(message).not.toContain("environment_secret_company_mismatch");
+    expect(message).not.toContain("secret id");
+  });
+
   it.each([
     ["host", "harness_model_unavailable", "Execution configuration check failed. The selected model is unavailable."],
     ["host", "ai_connection_required", "Execution configuration check failed. This agent's environment requires a managed AI connection and an isolated Runner home."],

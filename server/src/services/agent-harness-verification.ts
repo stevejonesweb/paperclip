@@ -38,6 +38,7 @@ import type { LifecycleAgent } from "../modules/agent-lifecycle/index.js";
 import { resolveDecisionSigningSecret } from "./decision-signing.js";
 import { sandboxBinding } from "./environment-probe.js";
 import { serverVersion } from "../version.js";
+import { harnessVerificationDiagnostics } from "./harness-verification-diagnostics.js";
 
 /**
  * Digest of what a passed harness test proves: the agent's fully resolved
@@ -239,7 +240,22 @@ export function agentHarnessVerificationService(db: Db, manager: PluginWorkerMan
           return tests.testManagedEnvironment(agent.adapterType, { ...input, config: managed.config, verificationProbe: true, signal }, binding!, managed, agent.id);
         })
         : await requireServerAdapter(agent.adapterType).testEnvironment({ ...input, verificationProbe: true, signal });
-      assertHarnessTestPassed(result);
+      try {
+        assertHarnessTestPassed(result);
+      } catch (error) {
+        const requestId = agent.lifecycleOperation?.verificationRequestId;
+        const diagnostics = harnessVerificationDiagnostics(result);
+        if (requestId && diagnostics.length) {
+          try {
+            await db.update(agents).set({ lifecycleOperation: sql`jsonb_set(coalesce(${agents.lifecycleOperation}, '{}'::jsonb), '{verificationDiagnostics}', ${JSON.stringify(diagnostics)}::jsonb, true)` })
+              .where(and(eq(agents.id, agent.id), eq(agents.lifecycleVersion, snapshot.lifecycleVersion),
+                sql`${agents.lifecycleOperation}->>'verificationRequestId' = ${requestId}`));
+          } catch {
+            logger.warn({ agentId: agent.id }, "Unable to persist sanitized harness verification diagnostics");
+          }
+        }
+        throw error;
+      }
       status = "released";
       const usage = result.checks.find(check => check.code === "opencode_hello_probe_usage")?.detail;
       const metrics = usage?.match(/^elapsed_ms=(\d+); input_tokens=(\d+); cached_input_tokens=(\d+); generated_tokens=(\d+); reasoning_tokens=(\d+)$/);

@@ -29,6 +29,8 @@ export interface AgentLifecycleOperation {
   verificationCompletedAt?: string;
   verificationCancelled?: boolean;
   verificationSummary?: { elapsedMs: number; inputTokens: number; cachedInputTokens: number; generatedTokens: number; reasoningTokens: number };
+  /** Sanitized failed harness checks for the durable verification status API. */
+  verificationDiagnostics?: Array<{ code: string; level: "warn" | "error"; message: string; detail?: string; retryable?: boolean }>;
   attempts: number;
   responsibleUserId?: string | null;
   /** Why a pause started: its holds and the company's pause reason at that moment. Runs the

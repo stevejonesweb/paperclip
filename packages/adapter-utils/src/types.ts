@@ -374,6 +374,8 @@ export interface AdapterEnvironmentTestContext {
   companyId: string;
   adapterType: string;
   config: Record<string, unknown>;
+  /** Run a fast one-shot harness check without loading project engineering context. */
+  verificationProbe?: boolean;
   managedAiCredentialHome?: string;
   /**
    * Optional execution target the adapter should run probes against.

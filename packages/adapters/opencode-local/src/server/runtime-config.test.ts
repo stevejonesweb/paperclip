@@ -34,6 +34,28 @@ async function makeConfigHome(initialConfig?: Record<string, unknown>) {
 }
 
 describe("prepareOpenCodeRuntimeConfig", () => {
+  it("keeps only provider setup for a verification probe and excludes inherited engineering context", async () => {
+    const configHome = await makeConfigHome({
+      provider: { local: { npm: "@ai-sdk/openai-compatible", options: { baseURL: "http://qwen4:18080/v1" }, models: { qwen: {} } } },
+      instructions: ["large-company-instructions.md"], skills: ["./skills"],
+      plugin: ["unrelated-plugin"], mcp: { unrelated: { type: "local", command: ["fixture"] } },
+    });
+    const prepared = await prepareOpenCodeRuntimeConfig({
+      env: { XDG_CONFIG_HOME: configHome }, config: { model: "local/qwen", dangerouslySkipPermissions: false },
+      verificationProbe: true,
+    });
+    cleanupPaths.add(prepared.env.XDG_CONFIG_HOME);
+    const emitted = JSON.parse(await fs.readFile(path.join(prepared.env.XDG_CONFIG_HOME, "opencode", "opencode.json"), "utf8"));
+    expect(emitted.provider.local.options.baseURL).toBe("http://qwen4:18080/v1");
+    expect(emitted.default_agent).toBe("paperclip-verification");
+    expect(emitted.agents["paperclip-verification"]).toMatchObject({ mode: "primary", permissions: [{ action: "*", resource: "*", effect: "deny" }] });
+    expect(emitted).not.toHaveProperty("instructions");
+    expect(emitted).not.toHaveProperty("skills");
+    expect(emitted).not.toHaveProperty("plugin");
+    expect(emitted).not.toHaveProperty("mcp");
+    expect(prepared.env.OPENCODE_CONFIG_CONTENT).toBeUndefined();
+  });
+
   it("stages isolated configuration for remote asset transfer even with remote target metadata", async () => {
     const configHome = await makeConfigHome({ theme: "system" });
     const input = {

@@ -7,6 +7,7 @@ import { lifecycleFailureCode, lifecycleFailureMessage, lifecycleVerificationNee
 export function createLifecycleWorker(store: LifecycleStore, driver: LifecycleDriver, reportFailure: (context: LifecycleFailure, error: unknown) => void, canRun = () => true) {
   let stopped = false;
   const active = new Map<string, Promise<void>>();
+  const controllers = new Map<string, AbortController>();
   let running: Promise<void> | undefined;
 
   async function attempt<T>(context: LifecycleFailure, work: () => Promise<T>): Promise<T> {
@@ -14,7 +15,7 @@ export function createLifecycleWorker(store: LifecycleStore, driver: LifecycleDr
     catch (error) { reportFailure(context, error); throw error; }
   }
 
-  async function process(id: string) {
+  async function process(id: string, signal: AbortSignal) {
     phase: for (let step = 0; !stopped && canRun() && step < 8; step++) {
       const owner = randomUUID();
       const agent = await attempt({ stage: "claim", agentId: id }, () => store.claim(id, owner, new Date()));
@@ -45,7 +46,7 @@ export function createLifecycleWorker(store: LifecycleStore, driver: LifecycleDr
         }
         if (!operation.hostComplete) {
           if (!await runStep("renew", () => store.renew(agent, owner, new Date()))) continue;
-          const host = await runStep("host", () => driver.runHost(agent));
+          const host = await runStep("host", () => driver.runHost(agent, signal));
           if (host === "waiting") {
             if (agent.lifecycleState !== "verifying") throw new Error("Only host verification may await an external event");
             if (!await runStep("defer", () => store.defer(agent, owner, null, new Date(), { waitForSignal: true }))) continue;
@@ -111,15 +112,24 @@ export function createLifecycleWorker(store: LifecycleStore, driver: LifecycleDr
     if (stopped || !canRun()) return Promise.resolve();
     const existing = active.get(id);
     if (existing) return existing;
-    const work = process(id).finally(() => { active.delete(id); });
+    const controller = new AbortController();
+    controllers.set(id, controller);
+    const work = process(id, controller.signal).finally(() => { active.delete(id); controllers.delete(id); });
     active.set(id, work);
     return work;
   }
 
   return {
     process: start,
+    cancel(id: string) {
+      const controller = controllers.get(id);
+      if (!controller) return false;
+      controller.abort();
+      return true;
+    },
     async stop() {
       stopped = true;
+      for (const controller of controllers.values()) controller.abort();
       await Promise.allSettled([...active.values()]);
     },
     sweep() {

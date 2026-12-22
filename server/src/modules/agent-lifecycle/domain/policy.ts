@@ -1,6 +1,6 @@
 import type { AgentLifecycleState } from "@paperclipai/shared";
 
-export type LifecycleCommand = "reconcile" | "approve" | "reject" | "pause" | "resume" | "terminate" | "complete" | "retry";
+export type LifecycleCommand = "reconcile" | "approve" | "reject" | "pause" | "resume" | "terminate" | "complete" | "retry" | "verify" | "cancel_verify";
 export class AgentLifecycleConflict extends Error {
   constructor(message: string) { super(message); this.name = "AgentLifecycleConflict"; }
 }
@@ -20,7 +20,11 @@ export function isAgentAwaitingSetup(agent: { lifecycleState: string; lifecycleH
 
 export function transition(state: AgentLifecycleState, command: LifecycleCommand,
   resumeState: "preparing" | "verifying" | "ready" = "ready"): AgentLifecycleState {
-  if (command === "retry") {
+  if (command === "verify") {
+    if (state === "ready" || state === "verifying") return "verifying";
+  } else if (command === "cancel_verify") {
+    if (state === "verifying") return "ready";
+  } else if (command === "retry") {
     if (["preparing", "verifying", "pausing", "resuming", "terminating", "cleaning_up"].includes(state)) return state;
   } else if (command === "terminate") {
     if (["terminated", "rejected", "terminating", "cleaning_up"].includes(state)) return state;

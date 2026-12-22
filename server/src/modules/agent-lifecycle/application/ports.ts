@@ -14,7 +14,7 @@ export interface LifecycleAgent {
 
 export interface LifecycleStore {
   get(id: string): Promise<LifecycleAgent | null>;
-  change(id: string, command: LifecycleCommand, options?: { version?: number; owner?: string; reason?: string; responsibleUserId?: string | null }): Promise<LifecycleAgent | null>;
+  change(id: string, command: LifecycleCommand, options?: { version?: number; owner?: string; reason?: string; responsibleUserId?: string | null; verificationRequestId?: string }): Promise<LifecycleAgent | null>;
   claim(id: string, owner: string, now: Date): Promise<LifecycleAgent | null>;
   renew(agent: LifecycleAgent, owner: string, now: Date): Promise<boolean>;
   setRequiredPlugins(agent: LifecycleAgent, owner: string, pluginIds: string[]): Promise<boolean>;
@@ -27,7 +27,7 @@ export interface LifecycleStore {
 export interface LifecycleDriver {
   requiredPluginIds(agent: LifecycleAgent): Promise<string[]>;
   /** waiting is only a healthy verifying phase owned by an external event. */
-  runHost(agent: LifecycleAgent): Promise<"complete" | "pending" | "waiting" | { pending: string }>;
+  runHost(agent: LifecycleAgent, signal?: AbortSignal): Promise<"complete" | "pending" | "waiting" | { pending: string }>;
   runPlugin(agent: LifecycleAgent, pluginId: string): Promise<"complete" | "pending">;
   /** Notify the scheduler only after readiness has committed. */
   onReady?(agent: LifecycleAgent): Promise<void>;

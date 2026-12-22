@@ -708,6 +708,28 @@ describe("adapter skill snapshots", () => {
 });
 
 describe("runChildProcess", () => {
+  it.skipIf(process.platform === "win32")("cancels and reaps the owned process group", async () => {
+    const controller = new AbortController();
+    let resolveSpawn!: () => void;
+    const spawned = new Promise<void>(resolve => { resolveSpawn = resolve; });
+    const run = runChildProcess("verification-cancel-test", process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      cwd: process.cwd(), env: {}, timeoutSec: 30, graceSec: 1, signal: controller.signal,
+      onLog: async () => {}, onSpawn: async () => resolveSpawn(),
+    });
+    await spawned;
+    controller.abort();
+    await expect(run).rejects.toMatchObject({ code: "ABORT_ERR" });
+  });
+
+  it.skipIf(process.platform === "win32")("honors cancellation that arrives before spawn", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(runChildProcess("verification-pre-cancel-test", process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      cwd: process.cwd(), env: {}, timeoutSec: 30, graceSec: 1, signal: controller.signal,
+      onLog: async () => {},
+    })).rejects.toMatchObject({ code: "ABORT_ERR" });
+  });
+
   it("does not crash when the child closes stdin before a delayed write", async () => {
     const tempDir = await fs.mkdtemp(
       path.join(os.tmpdir(), "paperclip-stdin-epipe-"),

@@ -128,6 +128,8 @@ export function applyOpenCodeProviderEnvAliases(
 export async function prepareOpenCodeRuntimeConfig(input: {
   env: Record<string, string>;
   config: Record<string, unknown>;
+  /** Use the selected provider/auth setup without loading engineering context for a hello probe. */
+  verificationProbe?: boolean;
   /**
    * Point OpenCode at the global AGENTS.md and skills in the source config dir
    * instead of the per-run copy. Only valid when the run can read host paths;
@@ -146,12 +148,14 @@ export async function prepareOpenCodeRuntimeConfig(input: {
 
   await fs.mkdir(runtimeConfigDir, { recursive: true });
   try {
-    await fs.cp(sourceConfigDir, runtimeConfigDir, {
-      recursive: true,
-      force: true,
-      errorOnExist: false,
-      dereference: false,
-    });
+    if (!input.verificationProbe) {
+      await fs.cp(sourceConfigDir, runtimeConfigDir, {
+        recursive: true,
+        force: true,
+        errorOnExist: false,
+        dereference: false,
+      });
+    }
   } catch (err) {
     if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
       throw err;
@@ -161,7 +165,13 @@ export async function prepareOpenCodeRuntimeConfig(input: {
   const sourcePaths = input.useSourceGlobalPaths
     ? await detachSourcePathEntries(sourceConfigDir, runtimeConfigDir)
     : { instructions: [], skills: [] };
-  const existingConfig = await readJsonObject(runtimeConfigPath);
+  // A verification probe must not inherit project/organization agents, skills,
+  // plugins, MCP servers, or instructions. The provider entry remains necessary
+  // to verify the configured model and endpoint; CLI auth and injected env are
+  // intentionally left untouched.
+  const existingConfig = input.verificationProbe
+    ? await readJsonObject(path.join(sourceConfigDir, "opencode.json"))
+    : await readJsonObject(runtimeConfigPath);
   const notes = [
     skipPermissions ? "Injected runtime OpenCode config with permission=allow for all tools and connections." : "Prepared isolated OpenCode provider configuration.",
   ];
@@ -215,18 +225,30 @@ export async function prepareOpenCodeRuntimeConfig(input: {
     }
   }
 
-  const nextConfig: Record<string, unknown> = {
-    ...existingConfig,
-    ...(skipPermissions ? { permission: "allow" } : {}),
-  };
-  if (sourcePaths.instructions.length > 0) {
+  const nextConfig: Record<string, unknown> = input.verificationProbe
+    ? {
+      provider: nextProvider,
+      default_agent: "paperclip-verification",
+      agents: {
+        "paperclip-verification": {
+          mode: "primary",
+          system: "Verify the configured model and provider. Reply with exactly: hello",
+          permissions: [{ action: "*", resource: "*", effect: "deny" }],
+        },
+      },
+    }
+    : {
+      ...existingConfig,
+      ...(skipPermissions ? { permission: "allow" } : {}),
+    };
+  if (!input.verificationProbe && sourcePaths.instructions.length > 0) {
     nextConfig.instructions = uniqueStrings([...sourcePaths.instructions, ...stringList(existingConfig.instructions)]);
   }
-  if (sourcePaths.skills.length > 0) {
+  if (!input.verificationProbe && sourcePaths.skills.length > 0) {
     const skills = isPlainObject(existingConfig.skills) ? existingConfig.skills : {};
     nextConfig.skills = { ...skills, paths: uniqueStrings([...stringList(skills.paths), ...sourcePaths.skills]) };
   }
-  if (sourcePaths.instructions.length > 0 || sourcePaths.skills.length > 0) {
+  if (!input.verificationProbe && (sourcePaths.instructions.length > 0 || sourcePaths.skills.length > 0)) {
     notes.push("Loaded OpenCode global instructions and skills from their source paths, so the prompt does not change between runs.");
   }
   const inlineContent = input.env.OPENCODE_CONFIG_CONTENT ?? process.env.OPENCODE_CONFIG_CONTENT;
@@ -270,7 +292,7 @@ export async function prepareOpenCodeRuntimeConfig(input: {
     env: {
       ...aliasedEnv,
       XDG_CONFIG_HOME: runtimeConfigHome,
-      ...(inlineContent ? { OPENCODE_CONFIG_CONTENT: inlineConfig
+      ...(inlineContent && !input.verificationProbe ? { OPENCODE_CONFIG_CONTENT: inlineConfig
         ? JSON.stringify({ ...inlineConfig, provider: nextProvider }) : inlineContent } : {}),
     },
     notes,

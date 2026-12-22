@@ -71,6 +71,7 @@ export async function testEnvironment(
 ): Promise<AdapterEnvironmentTestResult> {
   const checks: AdapterEnvironmentCheck[] = [];
   const config = parseObject(ctx.config);
+  const verificationProbe = ctx.verificationProbe === true;
   const command = asString(config.command, "opencode");
   const target = ctx.executionTarget ?? null;
   const targetIsRemote = target?.kind === "remote";
@@ -130,9 +131,14 @@ export async function testEnvironment(
   env.OPENCODE_DISABLE_PROJECT_CONFIG = "true";
   const preparedRuntimeConfig = await prepareOpenCodeRuntimeConfig({
     env,
-    config,
-    useSourceGlobalPaths: !targetIsRemote,
+    config: { ...config, ...(verificationProbe ? { dangerouslySkipPermissions: false } : {}) },
+    verificationProbe,
+    useSourceGlobalPaths: !targetIsRemote && !verificationProbe,
   });
+  if (verificationProbe) {
+    preparedRuntimeConfig.env.OPENCODE_DISABLE_DEFAULT_PLUGINS = "true";
+    preparedRuntimeConfig.env.OPENCODE_DISABLE_MODELS_FETCH = "true";
+  }
   const localRuntimeConfigHome =
     preparedRuntimeConfig.notes.length > 0 ? preparedRuntimeConfig.env.XDG_CONFIG_HOME : "";
   if (asBoolean(config.dangerouslySkipPermissions, true)) {
@@ -391,6 +397,7 @@ export async function testEnvironment(
       const probeModel = configuredModel;
 
       const args = ["run", "--format", "json"];
+      if (verificationProbe) args.push("--agent", "paperclip-verification");
       args.push("--model", probeModel);
       if (variant) args.push("--variant", variant);
       if (extraArgs.length > 0) args.push(...extraArgs);
@@ -404,6 +411,7 @@ export async function testEnvironment(
       );
 
       try {
+        const probeStartedAt = Date.now();
         const probe = await runAdapterExecutionTargetProcess(
           runId,
           runtimeTarget,
@@ -420,6 +428,15 @@ export async function testEnvironment(
         );
 
         const parsed = parseOpenCodeJsonl(probe.stdout);
+        const probeElapsedMs = Date.now() - probeStartedAt;
+        if (verificationProbe && parsed.usageReported) {
+          checks.push({
+            code: "opencode_hello_probe_usage",
+            level: "info",
+            message: "OpenCode hello probe usage recorded.",
+            detail: `elapsed_ms=${probeElapsedMs}; input_tokens=${parsed.usage.inputTokens}; cached_input_tokens=${parsed.usage.cachedInputTokens}; generated_tokens=${parsed.usage.outputTokens - parsed.usage.reasoningTokens}; reasoning_tokens=${parsed.usage.reasoningTokens}`,
+          });
+        }
         const detail = summarizeProbeDetail(probe.stdout, probe.stderr, parsed.errorMessage);
         const authEvidence = `${parsed.errorMessage ?? ""}\n${probe.stdout}\n${probe.stderr}`.trim();
         const providerRejectedAuth = openCodeErrorStatusCodes(probe.stdout).includes(401);

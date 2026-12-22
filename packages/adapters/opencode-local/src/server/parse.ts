@@ -36,6 +36,7 @@ export function createOpenCodeJsonlParser() {
     inputTokens: 0,
     cachedInputTokens: 0,
     outputTokens: 0,
+    reasoningTokens: 0,
   };
   let costUsd: number | null = null;
   let missingCost = false;
@@ -76,7 +77,9 @@ export function createOpenCodeJsonlParser() {
         if (counts.every(value => typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) {
           const [input, output, cached, written, reasoning] = counts as number[];
           const next = { inputTokens: usage.inputTokens + input + written,
-            outputTokens: usage.outputTokens + output + reasoning, cachedInputTokens: usage.cachedInputTokens + cached };
+            // Keep the historical billing contract: outputTokens includes reasoning.
+            outputTokens: usage.outputTokens + output + reasoning, reasoningTokens: usage.reasoningTokens + reasoning,
+            cachedInputTokens: usage.cachedInputTokens + cached };
           if (Object.values(next).every(Number.isSafeInteger)) { Object.assign(usage, next); usageReported = true; }
           else missingUsage = true;
         } else missingUsage = true;

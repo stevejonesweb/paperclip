@@ -106,8 +106,9 @@ export function createAgentLifecycle(db: Db, effects: LifecycleEffects) {
   assertRootDatabase(db);
   const records = agentRecords(db, effects);
   const store = createLifecycleStore(db, effects);
-  async function change(id: string, command: "pause" | "resume" | "terminate" | "retry", reason?: string, responsibleUserId?: string | null) {
-    const result = await store.change(id, command, { reason, responsibleUserId });
+  async function change(id: string, command: "pause" | "resume" | "terminate" | "retry" | "verify" | "cancel_verify", reason?: string, responsibleUserId?: string | null, verificationRequestId?: string) {
+    const result = await store.change(id, command, { reason, responsibleUserId, verificationRequestId });
+    if (result && command === "cancel_verify") workers.get(db)?.cancel(id);
     if (result) scheduleAgentLifecycle(db, id);
     return result ? records.getById(id) : null;
   }
@@ -154,6 +155,8 @@ export function createAgentLifecycle(db: Db, effects: LifecycleEffects) {
     resumeAgent: (id: string, reason = "user") => change(id, "resume", reason),
     terminateAgent: (id: string) => change(id, "terminate"),
     retry: (id: string, responsibleUserId?: string | null) => change(id, "retry", undefined, responsibleUserId),
+    verifyConfiguration: (id: string) => change(id, "verify"),
+    cancelVerification: (id: string, verificationRequestId: string) => change(id, "cancel_verify", undefined, undefined, verificationRequestId),
     clearError: records.clearError,
     purgeAgent: (id: string) => purgeAgent(db, effects, id),
   };

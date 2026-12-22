@@ -6142,8 +6142,10 @@ export function agentRoutes(
   });
 
   router.get("/agents/:id/lifecycle/verify/:verificationId", async (req, res) => {
-    const agent = await getAccessibleAgent(req, res, req.params.id as string);
-    if (!agent) return;
+    const accessible = await getAccessibleAgent(req, res, req.params.id as string);
+    if (!accessible) return;
+    const agent = await svcLifecycle.getVerification(accessible.id);
+    if (!agent) { res.status(404).json({ error: "Agent not found" }); return; }
     const verificationId = req.params.verificationId as string;
     const operation = agent.lifecycleOperation;
     if (operation?.verificationRequestId !== verificationId) {

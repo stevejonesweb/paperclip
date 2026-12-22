@@ -55,6 +55,7 @@ export interface AgentVerificationJob {
   completedAt?: string | null;
   error?: string | null;
   summary?: { elapsedMs: number; inputTokens: number; cachedInputTokens: number; generatedTokens: number; reasoningTokens: number } | null;
+  diagnostics?: Array<{ code: string; level: "warn" | "error"; message: string; detail?: string; retryable?: boolean }> | null;
 }
 
 export interface AdapterModel {

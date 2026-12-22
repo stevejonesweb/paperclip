@@ -51,6 +51,7 @@ export function RuntimeTestCard({
   result,
   error,
   onTest,
+  onCancel,
   disabled = false,
   variant = "connection",
   metadataOnly = false,
@@ -60,6 +61,7 @@ export function RuntimeTestCard({
   result: AdapterEnvironmentTestResult | null;
   error?: string | null;
   onTest: () => void;
+  onCancel?: () => void;
   disabled?: boolean;
   variant?: "connection" | "prerequisites";
   metadataOnly?: boolean;
@@ -120,16 +122,18 @@ export function RuntimeTestCard({
               {state === "fail" && error ? error : description}
             </p>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="shrink-0 self-start sm:self-center"
-            disabled={disabled || state === "running"}
-            onClick={onTest}
-          >
-            {content.action}
-          </Button>
+          <div className="flex shrink-0 items-center gap-2 self-start sm:self-center">
+            {state === "running" && onCancel ? <Button type="button" variant="outline" size="sm" onClick={onCancel}>Cancel</Button> : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={disabled || state === "running"}
+              onClick={onTest}
+            >
+              {content.action}
+            </Button>
+          </div>
         </div>
       </div>
       {result && result.checks.length > 0 && (

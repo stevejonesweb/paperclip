@@ -67,8 +67,8 @@ export function createLifecycleDriver(db: Db, manager: PluginWorkerManager): Lif
       if (result.instanceSecrets !== undefined) await secrets.apply(request, pluginId, result.instanceSecrets, agent.lifecycleOperation?.leaseOwner);
       return result.status;
     },
-    async runHost(agent) {
-      if (agent.lifecycleState === "verifying") return verify(agent);
+    async runHost(agent, signal) {
+      if (agent.lifecycleState === "verifying") return verify(agent, signal);
       if (["pausing", "terminating", "cleaning_up"].includes(agent.lifecycleState)) {
         const ids = agent.lifecycleState === "pausing" ? [agent.id]
           : [agent.id, ...listInvalidOrgChainDescendantIds(agent.id,

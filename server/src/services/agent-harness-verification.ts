@@ -87,7 +87,7 @@ export function agentHarnessVerificationService(db: Db, manager: PluginWorkerMan
   const tests = agentEnvironmentTestService(db, manager);
   const secrets = secretService(db);
   const environments = environmentService(db);
-  async function verify(snapshot: LifecycleAgent): Promise<"complete" | "pending" | "waiting"> {
+  async function verify(snapshot: LifecycleAgent, signal?: AbortSignal): Promise<"complete" | "pending" | "waiting"> {
     const [agent] = await db.select().from(agents).where(and(eq(agents.id, snapshot.id), eq(agents.lifecycleVersion, snapshot.lifecycleVersion)));
     if (!agent) return "pending";
     if (agent.adapterType === "paperclip_runner" && ["openai_dot", "grok_bot"].includes(String(agent.adapterConfig.provider))) {
@@ -236,11 +236,20 @@ export function agentHarnessVerificationService(db: Db, manager: PluginWorkerMan
         managed => {
           // The account this probe actually uses; the recorded digest must describe it.
           probed.account = { connectionId: managed.attribution.connectionId, grantId: managed.attribution.grantId };
-          return tests.testManagedEnvironment(agent.adapterType, { ...input, config: managed.config, verificationProbe: true }, binding!, managed, agent.id);
+          return tests.testManagedEnvironment(agent.adapterType, { ...input, config: managed.config, verificationProbe: true, signal }, binding!, managed, agent.id);
         })
-        : await requireServerAdapter(agent.adapterType).testEnvironment({ ...input, verificationProbe: true });
+        : await requireServerAdapter(agent.adapterType).testEnvironment({ ...input, verificationProbe: true, signal });
       assertHarnessTestPassed(result);
       status = "released";
+      const usage = result.checks.find(check => check.code === "opencode_hello_probe_usage")?.detail;
+      const metrics = usage?.match(/^elapsed_ms=(\d+); input_tokens=(\d+); cached_input_tokens=(\d+); generated_tokens=(\d+); reasoning_tokens=(\d+)$/);
+      if (metrics && agent.lifecycleOperation?.verificationRequestId) {
+        const verificationSummary = { elapsedMs: Number(metrics[1]), inputTokens: Number(metrics[2]),
+          cachedInputTokens: Number(metrics[3]), generatedTokens: Number(metrics[4]), reasoningTokens: Number(metrics[5]) };
+        await db.update(agents).set({ lifecycleOperation: sql`jsonb_set(${agents.lifecycleOperation}, '{verificationSummary}', ${JSON.stringify(verificationSummary)}::jsonb)` })
+          .where(and(eq(agents.id, agent.id), eq(agents.lifecycleVersion, snapshot.lifecycleVersion),
+            sql`${agents.lifecycleOperation}->>'verificationRequestId' = ${agent.lifecycleOperation.verificationRequestId}`));
+      }
       // A passing subscription probe can save the credential it refreshed, which
       // advances the version but keeps the AI session epoch; a person's rotation
       // bumps the epoch. Record the generation the probe left, unless any epoch
@@ -262,8 +271,8 @@ export function agentHarnessVerificationService(db: Db, manager: PluginWorkerMan
       return "complete";
     } finally { await target.release(status); }
   }
-  return { async verify(snapshot: LifecycleAgent) {
-    try { return await verify(snapshot); }
+  return { async verify(snapshot: LifecycleAgent, signal?: AbortSignal) {
+    try { return await verify(snapshot, signal); }
     catch (error) {
       if (readAiConnectionConfigurationFailure(error)) await connectionIntentService(db)
         .requestForQueuedAgentSetup(snapshot.companyId, snapshot.id)

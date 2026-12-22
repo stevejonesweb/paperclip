@@ -376,6 +376,8 @@ export interface AdapterEnvironmentTestContext {
   config: Record<string, unknown>;
   /** Run a fast one-shot harness check without loading project engineering context. */
   verificationProbe?: boolean;
+  /** Aborts only the owned verification process when a durable lifecycle request is cancelled. */
+  signal?: AbortSignal;
   managedAiCredentialHome?: string;
   /**
    * Optional execution target the adapter should run probes against.

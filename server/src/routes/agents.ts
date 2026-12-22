@@ -6123,6 +6123,56 @@ export function agentRoutes(
     res.json(redactAgentRowForResponse(agent));
   });
 
+  // Saved-agent verification is the durable, deduplicated path for potentially
+  // slow remote harness probes. Draft configuration previews remain on the
+  // synchronous adapter-test endpoint.
+  router.post("/agents/:id/lifecycle/verify", async (req, res) => {
+    assertBoard(req);
+    const id = req.params.id as string;
+    const existing = await getAccessibleAgent(req, res, id);
+    if (!existing) return;
+    await assertCanConfigureAgentSetup(req, existing);
+    if (existing.status === "running") throw conflict("Wait for the active execution to settle before verifying this configuration");
+    const agent = await svcLifecycle.verifyConfiguration(id);
+    if (!agent) { res.status(404).json({ error: "Agent not found" }); return; }
+    const verificationId = agent.lifecycleOperation?.verificationRequestId;
+    if (!verificationId) throw conflict("Agent lifecycle verification is already changing; refresh the status and retry");
+    res.status(202).json({ verificationId, lifecycleVersion: agent.lifecycleVersion,
+      status: agent.lifecycleOperation?.leaseOwner ? "running" : "queued" });
+  });
+
+  router.get("/agents/:id/lifecycle/verify/:verificationId", async (req, res) => {
+    const agent = await getAccessibleAgent(req, res, req.params.id as string);
+    if (!agent) return;
+    const verificationId = req.params.verificationId as string;
+    const operation = agent.lifecycleOperation;
+    if (operation?.verificationRequestId !== verificationId) {
+      res.json({ verificationId, status: operation?.verificationCancelled ? "cancelled" : "failed",
+        error: operation?.verificationCancelled ? "Verification was cancelled." : "Agent configuration changed; start a new verification." });
+      return;
+    }
+    if (agent.lifecycleState === "verifying") {
+      res.json({ verificationId, status: agent.lifecycleError ? "failed" : operation.leaseOwner ? "running" : "queued",
+        startedAt: operation.verificationStartedAt ?? null, completedAt: operation.verificationCompletedAt ?? null,
+        error: agent.lifecycleError, summary: operation.verificationSummary ?? null });
+      return;
+    }
+    res.json({ verificationId, status: operation.verificationCancelled ? "cancelled" : "succeeded",
+      startedAt: operation.verificationStartedAt ?? null, completedAt: operation.verificationCompletedAt ?? null,
+      error: null, summary: operation.verificationSummary ?? null });
+  });
+
+  router.post("/agents/:id/lifecycle/verify/:verificationId/cancel", async (req, res) => {
+    assertBoard(req);
+    const id = req.params.id as string;
+    const existing = await getAccessibleAgent(req, res, id);
+    if (!existing) return;
+    await assertCanConfigureAgentSetup(req, existing);
+    const cancelled = await svcLifecycle.cancelVerification(id, req.params.verificationId as string);
+    if (!cancelled) throw conflict("Verification is no longer active or its configuration changed");
+    res.json({ verificationId: req.params.verificationId, status: "cancelled" });
+  });
+
   router.post("/agents/:id/pause", async (req, res) => {
     assertBoard(req);
     const id = req.params.id as string;

@@ -1437,7 +1437,7 @@ export function secretService(db: Db | DbTransaction) {
     const accessContext = options?.accessContext ?? bindingContext;
     const secret = preloaded && preloaded.secret.id === secretId ? preloaded.secret : await getById(secretId);
     if (!secret) throw notFound("Secret not found");
-    if (secret.companyId !== companyId) throw unprocessable("Secret must belong to same company");
+    if (secret.companyId !== companyId) throw unprocessable("Secret must belong to same company", { code: "secret_company_mismatch" });
     const instanceOwned = secret.scope === "instance" && options?.instanceOwner &&
       secret.ownerAgentId === (options.instanceOwner.agentId ?? null) &&
       secret.ownerProjectId === (options.instanceOwner.projectId ?? null) && secret.ownerPluginId === options.instanceOwner.pluginId;
@@ -1970,7 +1970,7 @@ export function secretService(db: Db | DbTransaction) {
   ): Promise<{ version: number; identityEpoch: number }> {
     const secret = await getById(secretId);
     if (!secret) throw notFound("Secret not found");
-    if (secret.companyId !== companyId) throw unprocessable("Secret must belong to same company");
+    if (secret.companyId !== companyId) throw unprocessable("Secret must belong to same company", { code: "secret_company_mismatch" });
     const resolvedVersion = version === "latest" ? secret.latestVersion : version;
     if (secret.status === "deleted") {
       throw new HttpError(404, "Secret not found", { code: "secret_deleted" });

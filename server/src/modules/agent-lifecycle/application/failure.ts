@@ -18,6 +18,7 @@ const reasons = {
   harness_command_unavailable: "The execution command was not found. Check the command and its installation in the agent's environment, then retry.",
   harness_cwd_invalid: "The working directory is unavailable. Check the working directory in Configuration, then retry.",
   harness_probe_timed_out: "The execution test timed out. Paperclip will retry automatically. If this continues, run the agent test in Configuration.",
+  environment_secret_company_mismatch: "This environment's SSH key is not available to the agent's company. Create or select an environment with an SSH key secret owned by the same company; credentials are never shared across companies.",
   harness_probe_unexpected_output: "The execution test did not return the expected response. Run the agent test in Configuration to inspect the failed checks.",
   runner_revision_mismatch: "The remote Runner is being updated to match this Paperclip version. Paperclip will check again automatically.",
   test_environment_unavailable: "The test environment is unavailable. Check the agent's environment in Configuration. Paperclip will retry automatically.",
@@ -29,6 +30,7 @@ const transientCodes = new Set(["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "4000
 const configurationFailures = new Set([
   "ai_connection_required", "harness_auth_failed", "harness_model_unavailable",
   "harness_command_unavailable", "harness_cwd_invalid", "harness_probe_unexpected_output",
+  "environment_secret_company_mismatch",
 ]);
 
 export function lifecycleVerificationNeedsRetry(context: LifecycleFailure, error: unknown): boolean {
@@ -42,8 +44,9 @@ export function lifecycleFailureCode(error: unknown): string | undefined {
   const selectionFailure = readAiConnectionConfigurationFailure(error);
   if (selectionFailure) return selectionFailure;
   const candidate = error as { code?: unknown; cause?: { code?: unknown } } | null;
-  return [candidate?.code, candidate?.cause?.code].find((code): code is string =>
-    typeof code === "string" && (Object.hasOwn(reasons, code) || transientCodes.has(code)));
+  const code = [candidate?.code, candidate?.cause?.code].find((value): value is string =>
+    typeof value === "string" && (Object.hasOwn(reasons, value) || value === "secret_company_mismatch" || transientCodes.has(value)));
+  return code;
 }
 
 export function lifecycleFailureMessage(context: LifecycleFailure, error: unknown): string {

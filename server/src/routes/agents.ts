@@ -3473,6 +3473,12 @@ export function agentRoutes(
       const requestedEnvironment = requestedEnvironmentId
         ? await assertAdapterTestEnvironmentBinding(companyId, requestedEnvironmentId)
         : null;
+      // Check SSH secret ownership before runner selection. Selection can fail
+      // for unrelated adapter reasons; a foreign company-scoped key must still
+      // produce its deterministic configuration diagnostic before any probe.
+      if (requestedEnvironment?.driver === "ssh") {
+        await assertAdapterTestEnvironmentForCompany(companyId, requestedEnvironment.id, "paperclip_runner");
+      }
       if (requestedEnvironment?.driver === "ssh" && requestedEnvironment.config.useHostAuth !== false) {
         aiBinding = undefined;
         poolBinding = undefined;

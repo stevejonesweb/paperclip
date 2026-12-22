@@ -3,6 +3,7 @@ import request from "supertest";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdapterEnvironmentTestContext } from "@paperclipai/adapter-utils";
 import type { ServerAdapterModule } from "../adapters/index.js";
+import { unprocessable } from "../errors.js";
 
 const mockAgentService = vi.hoisted(() => ({
   getById: vi.fn(),
@@ -26,6 +27,7 @@ const mockSecretService = vi.hoisted(() => ({
     secretKeys: new Set<string>(),
     manifest: [],
   })),
+  resolveSecretVersionIdentity: vi.fn(async () => ({ version: 1, identityEpoch: 1 })),
 }));
 
 const mockEnvironmentService = vi.hoisted(() => ({
@@ -591,6 +593,23 @@ describe("agent test-environment route", () => {
       expect(response.status, JSON.stringify(response.body)).toBe(200);
       expect(testEnvironmentSpy).toHaveBeenCalledWith(expect.objectContaining({ executionTarget: target }));
     }
+  });
+
+  it("rejects an SSH key secret outside the requesting company before probing", async () => {
+    const environmentId = "11111111-1111-4111-8111-111111111111";
+    mockEnvironmentService.getById.mockResolvedValue({ id: environmentId, name: "Shared SSH", driver: "ssh",
+      config: { host: "fixture.invalid", username: "fixture", remoteWorkspacePath: "/workspace",
+        privateKeySecretRef: { secretId: "private-secret-id", version: "latest" } } });
+    mockSecretService.resolveSecretVersionIdentity.mockRejectedValueOnce(
+      unprocessable("Secret must belong to same company", { code: "secret_company_mismatch" }));
+    const response = await request(await createApp()).post("/api/companies/company-1/adapters/external_test/test-environment")
+      .send({ adapterConfig: {}, environmentId });
+    expect(mockEnvironmentService.listBoundCompanyIds).toHaveBeenCalledWith(environmentId);
+    expect(response.status, JSON.stringify(response.body)).toBe(422);
+    expect(response.body).toMatchObject({ code: "environment_secret_company_mismatch" });
+    expect(response.body.error).toContain("owned by this company");
+    expect(JSON.stringify(response.body)).not.toContain("private-secret-id");
+    expect(testEnvironmentSpy).not.toHaveBeenCalled();
   });
 
   it("tests the instance default sandbox when the agent inherits its environment", async () => {

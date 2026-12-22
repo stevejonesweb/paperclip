@@ -1461,6 +1461,7 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
               ? [{ code: "harness_hello_probe_succeeded", level: "info" as const,
                   message: "The saved execution configuration passed its durable remote harness verification.",
                   ...(status.summary ? { detail: `elapsed_ms=${status.summary.elapsedMs}; input_tokens=${status.summary.inputTokens}; cached_input_tokens=${status.summary.cachedInputTokens}; generated_tokens=${status.summary.generatedTokens}; reasoning_tokens=${status.summary.reasoningTokens}` } : {}) }]
+              : status.diagnostics?.length ? status.diagnostics
               : [{ code: status.status === "cancelled" ? "harness_probe_cancelled" : "harness_test_failed",
                   level: "error" as const, message: status.error ?? (status.status === "cancelled" ? "Verification was cancelled." : "Execution configuration verification failed.") }] };
         } finally {

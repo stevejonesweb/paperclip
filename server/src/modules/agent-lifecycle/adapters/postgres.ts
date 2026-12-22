@@ -18,7 +18,7 @@ const LIFECYCLE_PENDING_MAX_MS = 60_000;
 export function lifecyclePendingRetryDelayMs(passes: number) {
   return Math.min(LIFECYCLE_PENDING_MAX_MS, LIFECYCLE_PENDING_BASE_MS * 2 ** Math.max(0, passes - 1));
 }
-type ChangeOptions = { version?: number; owner?: string; reason?: string; responsibleUserId?: string | null };
+type ChangeOptions = { version?: number; owner?: string; reason?: string; responsibleUserId?: string | null; verificationRequestId?: string };
 
 // Prepared drafts wait for the wizard; they have no background verification obligation.
 export const pendingLifecycleWork = and(
@@ -141,6 +141,23 @@ async function changeLockedAgent(tx: Db, effects: LifecycleEffects, agent: Lifec
       lifecycleOperation: sql`${agents.lifecycleOperation} - 'retryAt' - 'retryRequired' - 'verificationFailures' - 'leaseOwner' - 'leaseUntil' - 'leaseHolder' - 'waitingForSignal' - 'recheckRequested'`, updatedAt: new Date() }).where(eq(agents.id, agent.id)).returning();
     return updated;
   }
+  if (command === "verify" && agent.lifecycleState === "verifying") {
+    if (agent.lifecycleOperation?.verificationRequestId) return agent;
+    // A setup verification already in flight is the same durable lifecycle job.
+    // Attach an idempotency identity so the caller can observe it without starting
+    // another harness probe.
+    await effects.notifyWork(tx);
+    const requestId = randomUUID();
+    const [updated] = await tx.update(agents).set({ lifecycleOperation: sql`jsonb_set(
+      coalesce(${agents.lifecycleOperation}, '{}'::jsonb), '{verificationRequestId}', ${JSON.stringify(requestId)}::jsonb, true)` })
+      .where(eq(agents.id, agent.id)).returning();
+    return updated;
+  }
+  if (command === "verify" && agent.status === "running") {
+    throw new AgentLifecycleConflict("Wait for the active execution to settle before verifying this configuration");
+  }
+  if (command === "cancel_verify" && (agent.lifecycleState !== "verifying"
+    || agent.lifecycleOperation?.verificationRequestId !== options.verificationRequestId)) return null;
   if (command === "resume" && !["ready", "paused", "pausing", "resuming"].includes(agent.lifecycleState)) transition(agent.lifecycleState, command);
   let holds = policyHolds ?? agent.lifecycleHolds;
   const reason = options.reason ?? "manual";
@@ -179,6 +196,16 @@ async function changeLockedAgent(tx: Db, effects: LifecycleEffects, agent: Lifec
   const operation: AgentLifecycleOperation = {
     responsibleUserId: agent.lifecycleOperation?.responsibleUserId,
     id: randomUUID(), hostComplete: false, completedPluginIds: [], attempts: 0,
+    ...(command === "verify" ? { verificationRequestId: randomUUID() }
+      : command === "cancel_verify" && agent.lifecycleOperation?.verificationRequestId
+        ? { verificationRequestId: agent.lifecycleOperation.verificationRequestId,
+          verificationStartedAt: agent.lifecycleOperation.verificationStartedAt,
+          verificationCompletedAt: new Date().toISOString(), verificationCancelled: true }
+      : command === "complete" && agent.lifecycleOperation?.verificationRequestId
+        ? { verificationRequestId: agent.lifecycleOperation.verificationRequestId,
+          verificationStartedAt: agent.lifecycleOperation.verificationStartedAt,
+          verificationSummary: agent.lifecycleOperation.verificationSummary,
+          verificationCompletedAt: new Date().toISOString() } : {}),
     resumeState: next === "pausing"
       ? agent.lifecycleState === "preparing" || agent.lifecycleState === "verifying" ? agent.lifecycleState : agent.lifecycleOperation?.resumeState ?? "ready"
       : agent.lifecycleOperation?.resumeState,
@@ -254,6 +281,9 @@ export function createLifecycleStore(db: Db, effects: LifecycleEffects): Lifecyc
         lifecycleOperation: sql`(coalesce(${agents.lifecycleOperation}, '{"id":"", "hostComplete":false, "completedPluginIds":[], "attempts":0}'::jsonb) - 'recheckRequested')
           || jsonb_build_object('leaseOwner', ${owner}::text, 'leaseUntil', ${(new Date(now.getTime() + 120_000)).toISOString()}::text,
             'attempts', coalesce((${agents.lifecycleOperation}->>'attempts')::integer, 0) + 1)
+          || case when ${agents.lifecycleOperation} ? 'verificationRequestId'
+            then jsonb_build_object('verificationStartedAt', coalesce(${agents.lifecycleOperation}->>'verificationStartedAt', ${JSON.stringify(now.toISOString())}::text))
+            else '{}'::jsonb end
           || ${JSON.stringify(leaseHolder ? { leaseHolder } : {})}::jsonb`,
       }).where(and(eq(agents.id, id), pendingLifecycleWork,
         sql`(${agents.lifecycleState} in ('pausing', 'terminating', 'cleaning_up') or exists (
@@ -311,6 +341,9 @@ export function createLifecycleStore(db: Db, effects: LifecycleEffects): Lifecyc
       if (options?.pendingReason && pendingPasses) Object.assign(retry, { pendingReason: options.pendingReason, pendingPasses });
       if (options?.verificationFailures !== undefined && agent.lifecycleState === "verifying") {
         retry.verificationFailures = options.verificationFailures;
+      }
+      if (error && agent.lifecycleOperation?.verificationRequestId) {
+        retry.verificationCompletedAt = now.toISOString();
       }
       const rows = await db.update(agents).set({
         lifecycleError: sql`case when coalesce(${agents.lifecycleOperation}->>'recheckRequested', 'false') = 'true' then null else ${error}::text end`,

@@ -1336,5 +1336,9 @@ describe("lifecycle transition rules", () => {
     expect(transition("cleaning_up", "complete")).toBe("terminated");
     expect(() => transition("terminated", "resume")).toThrow();
     expect(transition("terminating", "terminate")).toBe("terminating");
+    expect(transition("ready", "verify")).toBe("verifying");
+    expect(transition("verifying", "verify")).toBe("verifying");
+    expect(transition("verifying", "cancel_verify")).toBe("ready");
+    expect(() => transition("terminated", "verify")).toThrow();
   });
 });

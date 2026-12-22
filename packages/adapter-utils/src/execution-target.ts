@@ -295,6 +295,7 @@ export interface AdapterExecutionTargetProcessOptions {
   stdin?: string;
   timeoutSec: number;
   graceSec: number;
+  signal?: AbortSignal;
   /** Sandbox-only: request the provider's persistent process session for a
    * long-lived command. The host still gates this on provider capabilities. */
   useSession?: boolean;
@@ -984,6 +985,7 @@ export async function runAdapterExecutionTargetProcess(
     stdin: options.stdin,
     timeoutSec: options.timeoutSec,
     graceSec: options.graceSec,
+    signal: options.signal,
     onLog: options.onLog,
     onSpawn: options.onSpawn,
     terminalResultCleanup: options.terminalResultCleanup,

@@ -48,6 +48,15 @@ export interface AgentKey {
   revokedAt: Date | null;
 }
 
+export interface AgentVerificationJob {
+  verificationId: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  startedAt?: string | null;
+  completedAt?: string | null;
+  error?: string | null;
+  summary?: { elapsedMs: number; inputTokens: number; cachedInputTokens: number; generatedTokens: number; reasoningTokens: number } | null;
+}
+
 export interface AdapterModel {
   id: string;
   label: string;
@@ -254,6 +263,18 @@ export const agentsApi = {
       `/companies/${companyId}/adapters/${type}/test-environment`,
       data,
       options,
+    ),
+  verifyConfiguration: (id: string, options?: RequestOptions) =>
+    api.post<{ verificationId: string; lifecycleVersion: number; status: "queued" | "running" }>(
+      agentPath(id, undefined, "/lifecycle/verify"), {}, options,
+    ),
+  getConfigurationVerification: (id: string, verificationId: string, options?: RequestOptions) =>
+    api.get<AgentVerificationJob>(
+      agentPath(id, undefined, `/lifecycle/verify/${encodeURIComponent(verificationId)}`), options,
+    ),
+  cancelConfigurationVerification: (id: string, verificationId: string, options?: RequestOptions) =>
+    api.post<{ verificationId: string; status: "cancelled" }>(
+      agentPath(id, undefined, `/lifecycle/verify/${encodeURIComponent(verificationId)}/cancel`), {}, options,
     ),
   getAdapterAuthSignal: (companyId: string, type: string, environmentId?: string | null) => {
     const query = environmentId ? `?environmentId=${encodeURIComponent(environmentId)}` : "";

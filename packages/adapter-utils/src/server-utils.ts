@@ -4969,6 +4969,7 @@ export async function runChildProcess(
     env: Record<string, string>;
     timeoutSec: number;
     graceSec: number;
+    signal?: AbortSignal;
     onLog: (stream: "stdout" | "stderr", chunk: string) => Promise<void>;
     onLogError?: (err: unknown, runId: string, message: string) => void;
     onSpawn?: (meta: {
@@ -5044,6 +5045,10 @@ export async function runChildProcess(
           shell: false,
           stdio: [processStdin != null ? "pipe" : "ignore", "pipe", "pipe"],
         }) as ChildProcessWithEvents;
+        const cleanupTarget = async () => {
+          try { await target.cleanup?.(); }
+          catch (error) { onLogError(error, runId, "failed to clean up execution target"); }
+        };
         const startedAt = new Date().toISOString();
         const processGroupId = resolveProcessGroupId(child);
 
@@ -5144,6 +5149,17 @@ export async function runChildProcess(
           }, graceMs);
         };
 
+        let abortKillTimer: NodeJS.Timeout | null = null;
+        let aborted = false;
+        const onAbort = () => {
+          if (aborted) return;
+          aborted = true;
+          clearTerminalCleanupTimers();
+          signalRunningProcess({ child, processGroupId }, "SIGTERM");
+          abortKillTimer = setTimeout(() => signalRunningProcess({ child, processGroupId }, "SIGKILL"), Math.max(1, opts.graceSec) * 1000);
+        };
+        opts.signal?.addEventListener("abort", onAbort, { once: true });
+        if (opts.signal?.aborted) onAbort();
         const timeout =
           opts.timeoutSec > 0
             ? setTimeout(() => {
@@ -5226,9 +5242,11 @@ export async function runChildProcess(
 
         child.on("error", (err: Error) => {
           if (timeout) clearTimeout(timeout);
+          opts.signal?.removeEventListener("abort", onAbort);
+          if (abortKillTimer) clearTimeout(abortKillTimer);
           clearTerminalCleanupTimers();
           runningProcesses.delete(runId);
-          void target.cleanup?.();
+          void cleanupTarget();
           const errno = (err as NodeJS.ErrnoException).code;
           const pathValue = mergedEnv.PATH ?? mergedEnv.Path ?? "";
           const msg =
@@ -5246,12 +5264,18 @@ export async function runChildProcess(
           "close",
           (code: number | null, signal: NodeJS.Signals | null) => {
             if (timeout) clearTimeout(timeout);
+            opts.signal?.removeEventListener("abort", onAbort);
+            if (abortKillTimer) clearTimeout(abortKillTimer);
             clearTerminalCleanupTimers();
             runningProcesses.delete(runId);
             void logChain.finally(() => {
               void Promise.resolve()
-                .then(() => target.cleanup?.())
+                .then(cleanupTarget)
                 .finally(() => {
+                  if (aborted) {
+                    reject(Object.assign(new Error("Execution verification was cancelled"), { code: "ABORT_ERR" }));
+                    return;
+                  }
                   resolve({
                     exitCode: code,
                     signal,

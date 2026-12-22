@@ -422,6 +422,7 @@ export async function testEnvironment(
             env: runtimeEnv,
             timeoutSec: helloProbeTimeoutSec,
             graceSec: 5,
+            signal: ctx.signal,
             stdin: "Respond with hello.",
             onLog: async () => {},
           },

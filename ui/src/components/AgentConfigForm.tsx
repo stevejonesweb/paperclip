@@ -1353,6 +1353,7 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
     return omitUndefinedEntries(next);
   }
 
+  const [verificationRequestId, setVerificationRequestId] = useState<string | null>(null);
   const testEnvironment = useMutation({
     mutationFn: async () => {
       if (!selectedCompanyId) {
@@ -1439,6 +1440,33 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
       const testRunnerSelection = isCursorCloudRunner
         ? { runner: "paperclip" as const }
         : isRunnerHarness && (isCreate ? runner !== "auto" : overlay.runner !== undefined) ? { runner } : {};
+      if (agentId && !isDirty && ["ready", "verifying"].includes(props.agent.lifecycleState)) {
+        const job = await agentsApi.verifyConfiguration(agentId);
+        setVerificationRequestId(job.verificationId);
+        try {
+          const deadline = Date.now() + 10 * 60_000;
+          let status = await agentsApi.getConfigurationVerification(agentId, job.verificationId);
+          while (status.status === "queued" || status.status === "running") {
+            if (Date.now() >= deadline) {
+              await agentsApi.cancelConfigurationVerification(agentId, job.verificationId).catch(() => undefined);
+              return { adapterType, status: "fail" as const, testedAt: new Date().toISOString(),
+                checks: [{ code: "harness_probe_timed_out", level: "error" as const,
+                  message: "Configuration verification exceeded its ten minute limit and was cancelled." }] };
+            }
+            await new Promise(resolve => setTimeout(resolve, 2_000));
+            status = await agentsApi.getConfigurationVerification(agentId, job.verificationId);
+          }
+          return { adapterType, status: status.status === "succeeded" ? "pass" as const : "fail" as const,
+            testedAt: status.completedAt ?? new Date().toISOString(), checks: status.status === "succeeded"
+              ? [{ code: "harness_hello_probe_succeeded", level: "info" as const,
+                  message: "The saved execution configuration passed its durable remote harness verification.",
+                  ...(status.summary ? { detail: `elapsed_ms=${status.summary.elapsedMs}; input_tokens=${status.summary.inputTokens}; cached_input_tokens=${status.summary.cachedInputTokens}; generated_tokens=${status.summary.generatedTokens}; reasoning_tokens=${status.summary.reasoningTokens}` } : {}) }]
+              : [{ code: status.status === "cancelled" ? "harness_probe_cancelled" : "harness_test_failed",
+                  level: "error" as const, message: status.error ?? (status.status === "cancelled" ? "Verification was cancelled." : "Execution configuration verification failed.") }] };
+        } finally {
+          setVerificationRequestId(null);
+        }
+      }
       if (!isCreate && props.agent.adapterType === "paperclip_runner" && adapterType === "paperclip_runner"
         && runnerAvailability?.defaultRunner !== "paperclip"
         && !isExternalRunner && aiConnection?.mode !== "router" && !isDirty && environmentId && canQualifyRunnerEnvironment(environmentList.find(environment => environment.id === environmentId))) {
@@ -1471,6 +1499,11 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
   const testActionLabel = "Test";
   const isSavePending = !isCreate && Boolean(props.isSaving);
   const testEnvironmentDisabled = testActionPending || isSavePending || agentSettingUp || !selectedCompanyId;
+  const cancelVerification = useCallback(() => {
+    if (verificationRequestId && !isCreate) {
+      if (props.agent) void agentsApi.cancelConfigurationVerification(props.agent.id, verificationRequestId).catch(() => undefined);
+    }
+  }, [verificationRequestId, isCreate, props.agent]);
 
   // Drop a stale Test result when the adapter type or the effective environment
   // changes. A held result would keep the login affordance visible for a target
@@ -2226,6 +2259,9 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
               {testActionError ?? describeError(testEnvironment.error).body}
             </div>
           )}
+          {testActionPending && verificationRequestId && !props.compactTestFeedback && (
+            <Button type="button" size="sm" variant="outline" onClick={cancelVerification}>Cancel verification</Button>
+          )}
 
           {showInlineAdapterTestEnvironmentFeedback && !props.compactTestFeedback && testEnvironment.data && (
             <AdapterEnvironmentResult result={testEnvironment.data} />
@@ -2715,6 +2751,7 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
           result={testResult ?? null}
           error={testActionError ?? (testEnvironment.error ? describeError(testEnvironment.error).body : null)}
           onTest={triggerTestEnvironment}
+          onCancel={cancelVerification}
           disabled={testEnvironmentDisabled}
         />
       )}

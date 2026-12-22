@@ -229,15 +229,16 @@ export function agentHarnessVerificationService(db: Db, manager: PluginWorkerMan
     const probed: { account: { connectionId: string; grantId: string } | null } = { account: null };
     try {
       if (target.fallbackChecks.length) throw Object.assign(new Error("The test environment is unavailable"), { code: "test_environment_unavailable" });
-      const input = { companyId: agent.companyId, adapterType: agent.adapterType, config,
+      const input = { companyId: agent.companyId, adapterType: agent.adapterType,
+        config,
         executionTarget: target.executionTarget, environmentName: target.environmentName };
       const result = binding ? await withManagedAiProbe(db, { ...input, agentId: agent.id, responsibleUserId, binding },
         managed => {
           // The account this probe actually uses; the recorded digest must describe it.
           probed.account = { connectionId: managed.attribution.connectionId, grantId: managed.attribution.grantId };
-          return tests.testManagedEnvironment(agent.adapterType, { ...input, config: managed.config }, binding!, managed, agent.id);
+          return tests.testManagedEnvironment(agent.adapterType, { ...input, config: managed.config, verificationProbe: true }, binding!, managed, agent.id);
         })
-        : await requireServerAdapter(agent.adapterType).testEnvironment(input);
+        : await requireServerAdapter(agent.adapterType).testEnvironment({ ...input, verificationProbe: true });
       assertHarnessTestPassed(result);
       status = "released";
       // A passing subscription probe can save the credential it refreshed, which

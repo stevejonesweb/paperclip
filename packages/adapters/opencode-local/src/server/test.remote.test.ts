@@ -163,6 +163,20 @@ describe("opencode remote environment diagnostics", () => {
     expect(envs[0].XDG_DATA_HOME).not.toBe(envs[1].XDG_DATA_HOME);
   });
 
+  it("uses the minimal verification agent while retaining the selected model and remote execution target", async () => {
+    const target: AdapterExecutionTarget = { kind: "remote", transport: "ssh", remoteCwd: "/workspace",
+      spec: { host: "dev.example", port: 22, username: "developer", remoteCwd: "/workspace", remoteWorkspacePath: "/workspace",
+        privateKey: null, knownHosts: "dev.example ssh-ed25519 AAAA", strictHostKeyChecking: true } };
+    const result = await testEnvironment({ companyId: "company-1", adapterType: "paperclip_runner",
+      config: { model: "openrouter/deepseek/deepseek-v4-flash-0731",
+        env: { XDG_CONFIG_HOME: configHome, OPENROUTER_API_KEY: "fixture-secret" } }, verificationProbe: true, executionTarget: target });
+    expect(runAdapterExecutionTargetProcess).toHaveBeenCalledWith(expect.any(String), expect.anything(), "opencode",
+      ["run", "--format", "json", "--agent", "paperclip-verification", "--model", "openrouter/deepseek/deepseek-v4-flash-0731"],
+      expect.objectContaining({ stdin: "Respond with hello.", env: expect.objectContaining({ OPENROUTER_API_KEY: "fixture-secret" }) }));
+    expect(result.checks).toContainEqual(expect.objectContaining({ code: "opencode_hello_probe_usage",
+      detail: expect.stringMatching(/input_tokens=1; cached_input_tokens=0; generated_tokens=1; reasoning_tokens=0/) }));
+  });
+
   it("keeps the host OpenCode home for the legacy local adapter, which owns its login", async () => {
     vi.stubEnv("HOME", "/host/user");
     vi.stubEnv("XDG_DATA_HOME", "/host/user/.local/share");

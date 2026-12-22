@@ -112,12 +112,18 @@ export function createAgentLifecycle(db: Db, effects: LifecycleEffects) {
     if (result) scheduleAgentLifecycle(db, id);
     return result ? records.getById(id) : null;
   }
+  async function verifyConfiguration(id: string) {
+    const result = await store.change(id, "verify");
+    if (result) scheduleAgentLifecycle(db, id);
+    return result;
+  }
   async function decideHire(target: HireDecisionTarget, decision: "approved" | "rejected", userId: string, note?: string | null) {
     const result = await approvalRecords(db, effects).decide(target, decision, userId, note);
     if (result?.hireApprovedAgentId) scheduleAgentLifecycle(db, result.hireApprovedAgentId);
     return result;
   }
   return {
+    getVerification: (id: string) => store.get(id),
     async get(id: string) {
       const agent = await store.get(id);
       return agent ? {
@@ -155,7 +161,7 @@ export function createAgentLifecycle(db: Db, effects: LifecycleEffects) {
     resumeAgent: (id: string, reason = "user") => change(id, "resume", reason),
     terminateAgent: (id: string) => change(id, "terminate"),
     retry: (id: string, responsibleUserId?: string | null) => change(id, "retry", undefined, responsibleUserId),
-    verifyConfiguration: (id: string) => change(id, "verify"),
+    verifyConfiguration,
     cancelVerification: (id: string, verificationRequestId: string) => change(id, "cancel_verify", undefined, undefined, verificationRequestId),
     clearError: records.clearError,
     purgeAgent: (id: string) => purgeAgent(db, effects, id),

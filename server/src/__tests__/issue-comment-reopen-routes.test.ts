@@ -3167,6 +3167,41 @@ describe("issue comment reopen routes", () => {
     );
   });
 
+  it("interrupts the active issue run from a standalone corrective comment when executionRunId is unset", async () => {
+    const issue = { ...makeIssue("in_progress"), executionRunId: null };
+    const run = {
+      id: "77777777-7777-4777-8777-777777777777",
+      companyId: issue.companyId,
+      agentId: issue.assigneeAgentId,
+      status: "running",
+      contextSnapshot: { issueId: issue.id },
+    };
+    mockIssueService.getById.mockResolvedValue(issue);
+    mockIssueService.addComment.mockResolvedValue({
+      id: "88888888-8888-4888-8888-888888888888", issueId: issue.id,
+      companyId: issue.companyId, body: "Correct the workspace path.", createdAt: new Date(), updatedAt: new Date(),
+    });
+    mockHeartbeatService.getActiveRunForAgent.mockResolvedValue(run);
+    mockHeartbeatService.cancelRun.mockResolvedValue({ ...run, status: "cancelled" });
+
+    const response = await request(await installActor(createApp()))
+      .post(`/api/issues/${issue.id}/comments`)
+      .send({
+        body: "Correct the workspace path.",
+        clientRequestId: "99999999-9999-4999-8999-999999999999",
+        interrupt: true,
+        resume: true,
+      });
+
+    expect(response.status).toBe(201);
+    expect(mockHeartbeatService.getActiveRunForAgent).toHaveBeenCalledWith(issue.assigneeAgentId);
+    expect(mockHeartbeatService.cancelRun).toHaveBeenCalledWith(
+      run.id,
+      "Interrupted by board comment",
+      expect.objectContaining({ errorCode: "operator_interrupted", resultJson: expect.objectContaining({ interruptionSource: "issue_comment_interrupt" }) }),
+    );
+  });
+
   it("cancels an active run when an issue is marked cancelled", async () => {
     const issue = {
       ...makeIssue("in_progress"),

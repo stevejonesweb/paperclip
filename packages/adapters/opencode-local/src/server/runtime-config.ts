@@ -233,9 +233,11 @@ export async function prepareOpenCodeRuntimeConfig(input: {
         "paperclip-verification": {
           mode: "primary",
           system: "Verify the configured model and provider. Reply with exactly: hello",
-          permissions: [{ action: "*", resource: "*", effect: "deny" }],
         },
       },
+      // OpenCode 1.x accepts V1 permission rules at the root. The V2 array
+      // form under agents.<name>.permissions is rejected by OpenCode 1.19.6.
+      permission: { "*": "deny" },
     }
     : {
       ...existingConfig,

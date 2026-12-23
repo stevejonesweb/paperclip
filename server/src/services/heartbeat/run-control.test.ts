@@ -925,6 +925,67 @@ describe.skipIf(!runControlPostgresSupport.supported)("heartbeat run-control dat
     return { company, agent, runId, deferral };
   }
 
+  it("accepts settled acknowledged legacy SSH cancellation as stop proof without a provider lease receipt", async () => {
+    const { company, agent } = await fixture();
+    const runId = randomUUID();
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId: company.id,
+      agentId: agent.id,
+      runtimeMode: "legacy",
+      status: "cancelled",
+      executionStage: "settled",
+      startedAt: new Date(Date.now() - 1_000),
+      finishedAt: new Date(),
+      resultJson: { executionCancellation: { state: "acknowledged", acknowledgedAt: new Date().toISOString() } },
+    });
+    await db.insert(environmentLeases).values({
+      id: randomUUID(),
+      companyId: company.id,
+      heartbeatRunId: runId,
+      provider: "ssh",
+      providerLeaseId: "ssh://developer@staging:22/workspace",
+      status: "expired",
+      leasePolicy: "ephemeral",
+      releasedAt: new Date(),
+      metadata: { driver: "ssh" },
+    });
+
+    expect(await agentExecutionStopBlocker(db, [agent.id])).toBeNull();
+  });
+
+  it.each([
+    { name: "missing run cancellation acknowledgement", provider: "ssh", acknowledged: false },
+    { name: "provider-managed sandbox without a bound receipt", provider: "daytona", acknowledged: true },
+  ])("continues to block $name", async ({ provider, acknowledged }) => {
+    const { company, agent } = await fixture();
+    const runId = randomUUID();
+    await db.insert(heartbeatRuns).values({
+      id: runId,
+      companyId: company.id,
+      agentId: agent.id,
+      runtimeMode: "legacy",
+      status: "cancelled",
+      executionStage: "settled",
+      startedAt: new Date(Date.now() - 1_000),
+      finishedAt: new Date(),
+      resultJson: acknowledged ? { executionCancellation: { state: "acknowledged" } } : {},
+    });
+    await db.insert(environmentLeases).values({
+      id: randomUUID(),
+      companyId: company.id,
+      heartbeatRunId: runId,
+      provider,
+      providerLeaseId: `${provider}-allocation`,
+      status: "expired",
+      leasePolicy: "ephemeral",
+      releasedAt: new Date(),
+      metadata: { driver: provider },
+    });
+
+    expect(await agentExecutionStopBlocker(db, [agent.id])).toBe("remote_stop_unconfirmed");
+  });
+
   it("records a failed release with its disposition and a growing retry time", async () => {
     const { company, agent, runId, deferral } = await deferralFixture("legacy");
     const deps = callbacks(db);

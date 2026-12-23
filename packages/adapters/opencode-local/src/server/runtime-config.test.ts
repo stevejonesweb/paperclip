@@ -48,12 +48,45 @@ describe("prepareOpenCodeRuntimeConfig", () => {
     const emitted = JSON.parse(await fs.readFile(path.join(prepared.env.XDG_CONFIG_HOME, "opencode", "opencode.json"), "utf8"));
     expect(emitted.provider.local.options.baseURL).toBe("http://qwen4:18080/v1");
     expect(emitted.default_agent).toBe("paperclip-verification");
-    expect(emitted.agents["paperclip-verification"]).toMatchObject({ mode: "primary", permissions: [{ action: "*", resource: "*", effect: "deny" }] });
+    expect(emitted.agents["paperclip-verification"]).toMatchObject({ mode: "primary" });
+    expect(emitted.agents["paperclip-verification"]).not.toHaveProperty("permissions");
+    expect(emitted.permission).toEqual({ "*": "deny" });
     expect(emitted).not.toHaveProperty("instructions");
     expect(emitted).not.toHaveProperty("skills");
     expect(emitted).not.toHaveProperty("plugin");
     expect(emitted).not.toHaveProperty("mcp");
     expect(prepared.env.OPENCODE_CONFIG_CONTENT).toBeUndefined();
+  });
+
+  it.skipIf(!process.env.PAPERCLIP_OPENCODE_CONFIG_VALIDATOR)("validates the generated probe config with OpenCode 1.19.6", async () => {
+    const executable = process.env.PAPERCLIP_OPENCODE_CONFIG_VALIDATOR!;
+    const version = execFileSync(executable, ["--version"], { encoding: "utf8", timeout: 10_000 }).trim();
+    expect(version).toBe("1.19.6");
+
+    const configHome = await makeConfigHome({
+      provider: { qwen4: { npm: "@ai-sdk/openai-compatible", options: { baseURL: "http://127.0.0.1:18080/v1" }, models: { qwen: {} } } },
+    });
+    const prepared = await prepareOpenCodeRuntimeConfig({
+      env: { XDG_CONFIG_HOME: configHome }, config: { model: "qwen4/qwen", dangerouslySkipPermissions: false },
+      verificationProbe: true,
+    });
+    cleanupPaths.add(prepared.env.XDG_CONFIG_HOME);
+    const result = spawnSync(executable, ["debug", "config"], {
+      cwd: configHome,
+      encoding: "utf8",
+      timeout: 10_000,
+      env: {
+        ...process.env,
+        ...prepared.env,
+        HOME: configHome,
+        OPENCODE_DISABLE_PROJECT_CONFIG: "true",
+        OPENCODE_DISABLE_DEFAULT_PLUGINS: "true",
+        OPENCODE_DISABLE_MODELS_FETCH: "true",
+      },
+    });
+    expect(result.error?.message).toBeUndefined();
+    expect(result.status, `${result.stderr}\n${result.stdout}`).toBe(0);
+    expect(result.stdout).not.toContain("Configuration is invalid");
   });
 
   it("stages isolated configuration for remote asset transfer even with remote target metadata", async () => {

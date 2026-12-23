@@ -43,8 +43,12 @@ export function lifecycleVerificationNeedsRetry(context: LifecycleFailure, error
 export function lifecycleFailureCode(error: unknown): string | undefined {
   const selectionFailure = readAiConnectionConfigurationFailure(error);
   if (selectionFailure) return selectionFailure;
-  const candidate = error as { code?: unknown; cause?: { code?: unknown } } | null;
-  const code = [candidate?.code, candidate?.cause?.code].find((value): value is string =>
+  const candidate = error as {
+    code?: unknown;
+    details?: { code?: unknown };
+    cause?: { code?: unknown; details?: { code?: unknown } };
+  } | null;
+  const code = [candidate?.code, candidate?.details?.code, candidate?.cause?.code, candidate?.cause?.details?.code].find((value): value is string =>
     typeof value === "string" && (Object.hasOwn(reasons, value) || value === "secret_company_mismatch" || transientCodes.has(value)));
   return code;
 }

@@ -859,6 +859,49 @@ const support = external ? { supported: true } : await getEmbeddedPostgresTestSu
     expect(await agentExecutionsHaveStopped(db, [agent.id])).toBe(true);
   });
 
+  it("recovers a persisted pausing lifecycle after an acknowledged legacy SSH cancellation", async () => {
+    const agent = await hire();
+    const [run] = await db.insert(heartbeatRuns).values({
+      companyId,
+      agentId: agent.id,
+      runtimeMode: "legacy",
+      status: "cancelled",
+      executionStage: "settled",
+      startedAt: new Date(Date.now() - 1_000),
+      finishedAt: new Date(),
+      resultJson: { executionCancellation: { state: "acknowledged", acknowledgedAt: new Date().toISOString() } },
+    }).returning();
+    await db.insert(environmentLeases).values({
+      companyId,
+      heartbeatRunId: run.id,
+      provider: "ssh",
+      providerLeaseId: "ssh://developer@staging:22/workspace",
+      status: "expired",
+      leasePolicy: "ephemeral",
+      releasedAt: new Date(),
+      metadata: { driver: "ssh" },
+    });
+    await db.update(agents).set({
+      status: "paused",
+      lifecycleState: "pausing",
+      lifecycleHolds: [],
+      lifecycleOperation: {
+        id: randomUUID(),
+        hostComplete: false,
+        completedPluginIds: [],
+        attempts: 1,
+        resumeState: "ready",
+        pauseCause: { holds: ["manual"], companyPauseReason: null },
+      },
+    }).where(eq(agents.id, agent.id));
+
+    // A new worker instance models startup recovery from the durable operation.
+    const recoveredWorker = worker(createLifecycleDriver(db, {} as never).runHost);
+    await recoveredWorker.process(agent.id);
+
+    expect(await current(agent.id)).toMatchObject({ lifecycleState: "ready", status: "idle" });
+  });
+
   it("does not prepare a proposed hire until approval", async () => {
     const observed: string[] = [];
     const work = worker(async agent => { observed.push(agent.lifecycleState); return "complete"; });

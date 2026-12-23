@@ -44,7 +44,8 @@ export async function agentExecutionStopBlocker(db: Db, agentIds: string[]): Pro
     if (run.controllerLeaseExpiresAt && run.controllerLeaseExpiresAt > new Date()) return "run_controller_lease_held";
     const runLeases = leases.filter(lease => lease.heartbeatRunId === run.id);
     if (runLeases.some(lease => lease.provider && lease.provider !== "local")) {
-      if (run.status === "cancelled" && !runLeases.every(hasRemoteTerminationReceipt)) return "remote_stop_unconfirmed";
+      if (run.status === "cancelled" && !runLeases.every(hasRemoteTerminationReceipt) &&
+          !hasAcknowledgedLegacySshStop(run, runLeases)) return "remote_stop_unconfirmed";
       continue;
     }
     let processAlive = Boolean(run.processPid && !absent(run.processPid));
@@ -78,4 +79,19 @@ export async function agentExecutionStopBlocker(db: Db, agentIds: string[]): Pro
     if (!cleared) return "native_finalization_release_raced";
   }
   return null;
+}
+
+/** SSH leases bind a remote workspace, not a provider-owned execution task.
+ * For a settled legacy run, the acknowledged cancellation is the stop proof
+ * for the SSH command; unlike a sandbox provider, SSH has no lease-stop API
+ * from which to obtain a provider-bound receipt. Keep the proof narrow so an
+ * unacknowledged SSH process or any other remote provider still blocks. */
+function hasAcknowledgedLegacySshStop(
+  run: { status: string; runtimeMode: string | null; executionStage: string | null; resultJson: Record<string, unknown> | null },
+  leases: Array<{ provider: string | null; status: string; releasedAt: unknown; cleanupStatus: string | null }>,
+) {
+  return run.status === "cancelled" && run.runtimeMode === "legacy" && run.executionStage === "settled" &&
+    (run.resultJson?.executionCancellation as Record<string, unknown> | undefined)?.state === "acknowledged" &&
+    leases.length > 0 && leases.every(lease => lease.provider === "ssh" && lease.status === "expired" &&
+      lease.releasedAt !== null && lease.releasedAt !== undefined && lease.cleanupStatus !== "failed");
 }

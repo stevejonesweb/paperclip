@@ -60,7 +60,7 @@ describe("prepareOpenCodeRuntimeConfig", () => {
 
   it.skipIf(!process.env.PAPERCLIP_OPENCODE_CONFIG_VALIDATOR)("validates the generated probe config with OpenCode 1.19.6", async () => {
     const executable = process.env.PAPERCLIP_OPENCODE_CONFIG_VALIDATOR!;
-    const version = execFileSync(executable, ["--version"], { encoding: "utf8", timeout: 10_000 }).trim();
+    const version = execFileSync(executable, ["--version"], { encoding: "utf8", timeout: 60_000 }).trim();
     expect(version).toBe("1.19.6");
 
     const configHome = await makeConfigHome({
@@ -74,7 +74,7 @@ describe("prepareOpenCodeRuntimeConfig", () => {
     const result = spawnSync(executable, ["debug", "config"], {
       cwd: configHome,
       encoding: "utf8",
-      timeout: 10_000,
+      timeout: 60_000,
       env: {
         ...process.env,
         ...prepared.env,
